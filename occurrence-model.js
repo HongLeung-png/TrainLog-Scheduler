@@ -1,10 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════
    occurrence-model.js · 有效发生次（Effective Occurrence）
 
-   这份文件在 Android 主程序（TrainLog）与独立网页课表
-   （TrainLog-Scheduler）各有一份，内容必须保持一致。
-   改这里时请同步另一端，否则两端对"哪节课在哪天"的判断会不一致。
-
    解决的问题
    ──────────
    固定课的「某一次」在数据里并不存在独立记录：它由
@@ -113,15 +109,18 @@
     /* 1. 原始的当天课程（固定课按星期匹配，临时课按日期匹配） */
     for (const s of schedules) {
       const kind = kindOf(s);
-      const matches = kind === 'fixed'
-        ? Number(s.day) === wd
-        : String(s.date || '') === date;
-      if (!matches) continue;
+      const concreteDate = String(s.date || s.courseDate || '');
 
-      /* 固定课带生效区间：改规则时旧版只到本周日、新版从下周一开始，
-         这样历史上已经上过的周不会被后来的规则改写。
-         老数据没有这两个字段，视为一直有效。 */
-      if (kind === 'fixed') {
+      /* 两种形态，判定规则不同：
+         · 有具体日期（新形态）：课程已经实体化，按日期精确匹配。
+           fixed 与 temporary 在这一条上终于统一 —— 这是三层重构的收益。
+         · 无具体日期（旧形态）：历史固定课，按星期 + 生效区间展开。
+           等这批旧行过了封口日（2026-11-08）就成了死路径，下个版本可删。 */
+      if (concreteDate) {
+        if (concreteDate !== date) continue;
+      } else {
+        if (kind !== 'fixed') continue;
+        if (Number(s.day) !== wd) continue;
         const ef = String(s.effectiveFrom || s.effective_from || '');
         const et = String(s.effectiveTo || s.effective_to || '');
         if (ef && date < ef) continue;
@@ -229,7 +228,10 @@
       endTime: c.endTime
     };
 
-    if (kind === 'temporary') {
+    /* 有具体日期的课（新模型的课程实体）按「那一天」比，
+       哪怕它是 fixed —— 它只占那一天，不再占满整个星期。
+       无日期的才是旧意义的「每周模板」，走下面的星期比较。 */
+    if (kind === 'temporary' || candidate.date) {
       if (!candidate.date) return null;
       const dayOccurrences = expand({ date: candidate.date, schedules: schedules, exceptions: exceptions });
       for (const o of dayOccurrences) {
